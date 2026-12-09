@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from 'react-i18next';
 import { apiRequest } from "../../utils/api";
+import { removeBigDamageIssueItem } from "../../api/bigDamageIssue/bigDamageIssueApi";
 import ConfirmationModal from "./ConfirmationModal";
 import ProductDetailModal from "./ProductDetailModal";
 import ErrorModal from "../common/ErrorModal";
@@ -339,6 +340,7 @@ export default function DamageItemTable({
   const [searchTerm, setSearchTerm] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [isDeletingItems, setIsDeletingItems] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
   const [qtyErrorModal, setQtyErrorModal] = useState({ isOpen: false, message: '' });
@@ -1856,16 +1858,79 @@ const normalizeImageEntries = (list) => {
     if (selectedIds.length > 0) setShowConfirm(true);
   };
 
-  const handleMultipleDelete = () => {
-    const idsToDelete = new Set(selectedIds.map((id) => String(id)));
-    setItems((prev) =>
-      prev.filter((item) => {
-        const itemId = String(item.id ?? item.specific_form_id ?? '');
-        return !idsToDelete.has(itemId);
-      })
-    );
-    setSelectedIds([]);
-    setShowConfirm(false);
+  const isPersistedDbItemId = useCallback((id) => {
+    // Client-only add-mode ids use Date.now() (~1.7e12). DB ids are smaller integers.
+    const n = Number(id);
+    return Number.isInteger(n) && n > 0 && n < 1e11;
+  }, []);
+
+  const handleMultipleDelete = async () => {
+    if (selectedIds.length === 0 || isDeletingItems) return;
+
+    const idsToDelete = selectedIds.map((id) => String(id));
+    const persistedIds = mode !== 'add'
+      ? idsToDelete.filter((id) => isPersistedDbItemId(id))
+      : [];
+
+    setIsDeletingItems(true);
+    try {
+      // Soft-delete persisted rows on the server so Update System Qty no longer validates them
+      if (persistedIds.length > 0) {
+        const results = await Promise.allSettled(
+          persistedIds.map((id) => removeBigDamageIssueItem(id))
+        );
+        const failed = results
+          .map((result, index) => ({ result, id: persistedIds[index] }))
+          .filter(({ result }) => result.status === 'rejected');
+
+        if (failed.length > 0) {
+          const failedIds = failed.map(({ id }) => id).join(', ');
+          setShowConfirm(false);
+          setQtyErrorModal({
+            isOpen: true,
+            message: t('table.deleteFailed', {
+              defaultValue: `Failed to delete item(s) on server: ${failedIds}. Please try again.`,
+              ids: failedIds,
+            }),
+          });
+          // Still drop successfully deleted ones from UI
+          const failedSet = new Set(failed.map(({ id }) => String(id)));
+          const removedOk = new Set(persistedIds.filter((id) => !failedSet.has(String(id))));
+          if (removedOk.size > 0) {
+            setItems((prev) =>
+              prev.filter((item) => {
+                const itemId = String(item.id ?? item.specific_form_id ?? '');
+                return !removedOk.has(itemId);
+              })
+            );
+            removedOk.forEach((id) => onRemoveItem(Number(id) || id));
+            setSelectedIds((prev) => prev.filter((id) => failedSet.has(String(id))));
+          }
+          return;
+        }
+      }
+
+      const idsSet = new Set(idsToDelete);
+      setItems((prev) =>
+        prev.filter((item) => {
+          const itemId = String(item.id ?? item.specific_form_id ?? '');
+          return !idsSet.has(itemId);
+        })
+      );
+      idsToDelete.forEach((id) => onRemoveItem(Number(id) || id));
+      setSelectedIds([]);
+      setShowConfirm(false);
+    } catch (error) {
+      setShowConfirm(false);
+      setQtyErrorModal({
+        isOpen: true,
+        message: error?.message || t('table.deleteFailedGeneric', {
+          defaultValue: 'Failed to delete selected item(s). Please try again.',
+        }),
+      });
+    } finally {
+      setIsDeletingItems(false);
+    }
   };
 
   // Handle bulk account code change for selected items

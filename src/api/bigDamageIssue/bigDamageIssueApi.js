@@ -104,6 +104,17 @@ export const updateSystemQuantity = async (data) => {
 };
 
 /**
+ * Soft-delete a Big Damage Issue line item
+ * @param {number|string} itemId - big_damage_issues.id
+ * @returns {Promise<Object>} Response data
+ */
+export const removeBigDamageIssueItem = async (itemId) => {
+  return apiRequest(`/api/big-damage-issues/remove/${itemId}`, {
+    method: 'DELETE',
+  });
+};
+
+/**
  * Finalize Big Damage Issue form
  * @param {number|string} generalFormId - General form ID
  * @param {Object} data - Finalize data
