@@ -413,8 +413,10 @@ export default function () {
                 remark: 0,
                 id: apiProduct.barcode,
             };
+            console.log("Result: ",result);
             if(!data.error){
-                if (result.product_name && result.product_name.includes("Cancel")) {
+                console.log(result.product_name, result.inactive);
+                if (result.product_name && result.inactive == "I") {
                     cancelledCodes.push(result);
                     return { isCancelled: true, product: result };
                 }
